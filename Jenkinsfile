@@ -35,8 +35,9 @@ pipeline {
                         set -eu
                         umask 077
 
-                        export AZURE_CONFIG_DIR=$(mktemp -d)
-                        export DOCKER_CONFIG=$(mktemp -d)
+                       export AZURE_CONFIG_DIR=$(mktemp -d)
+                       export DOCKER_CONFIG=$(mktemp -d)
+                       export DOCKER_HOST=unix:///run/user/1001/docker.sock
 
                         cleanup() {
                             az logout >/dev/null 2>&1 || true
