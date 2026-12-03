@@ -22,6 +22,60 @@ pipeline {
             }
         }
 
+        stage('Verify Azure and ACR Access') {
+            steps {
+                withCredentials([
+                    file(
+                        credentialsId: 'azure-service-principal',
+                        variable: 'AZURE_CREDENTIAL_FILE'
+                    )
+                ]) {
+                    sh '''
+                        set +x
+                        set -eu
+                        umask 077
+
+                        export AZURE_CONFIG_DIR=$(mktemp -d)
+                        export DOCKER_CONFIG=$(mktemp -d)
+
+                        cleanup() {
+                            az logout >/dev/null 2>&1 || true
+                            rm -rf "$AZURE_CONFIG_DIR" "$DOCKER_CONFIG"
+                        }
+                        trap cleanup EXIT
+
+                        APP_ID=$(jq -r '.appId' "$AZURE_CREDENTIAL_FILE")
+                        PASSWORD=$(jq -r '.password' "$AZURE_CREDENTIAL_FILE")
+                        TENANT=$(jq -r '.tenant' "$AZURE_CREDENTIAL_FILE")
+
+                        az login \
+                            --service-principal \
+                            --username "$APP_ID" \
+                            --password "$PASSWORD" \
+                            --tenant "$TENANT" \
+                            --output none
+
+                        unset PASSWORD
+
+                        az account set \
+                            --subscription da9602c0-403f-4a9f-b97f-0aa2c13c573b
+
+                        echo "Azure authentication successful."
+
+                        az acr show \
+                            --name ceylonestatesacr1203 \
+                            --resource-group rg-ceylon-estates \
+                            --query loginServer \
+                            --output tsv
+
+                        az acr login --name ceylonestatesacr1203
+
+                        echo "Azure and ACR access verified successfully."
+                    '''
+                }
+            }
+        }
+
         stage('Backend API Tests') {
             steps {
                 sh '''
@@ -77,11 +131,11 @@ pipeline {
 
     post {
         success {
-            echo 'Ceylon Estates CI build completed successfully!'
+            echo 'Ceylon Estates CI pipeline completed successfully!'
         }
 
         failure {
-            echo 'Ceylon Estates CI build failed!'
+            echo 'Ceylon Estates CI pipeline failed!'
         }
     }
 }
