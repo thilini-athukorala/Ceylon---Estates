@@ -19,6 +19,7 @@ before(async () => {
 
 after(async () => {
     if (server) {
+        server.closeAllConnections();
         await new Promise((resolve, reject) => {
             server.close((error) => {
                 if (error) reject(error);
@@ -35,6 +36,17 @@ test("Property API health check", async () => {
     assert.equal(response.status, 200);
     assert.equal(data.success, true);
     assert.equal(data.message, "Property API is working!");
+});
+
+test("Database readiness health check reports unavailable without MongoDB", async () => {
+    const response = await fetch(`${baseURL}/api/health`);
+    const data = await response.json();
+
+    assert.equal(response.status, 503);
+    assert.deepEqual(data, {
+        status: "unavailable",
+        database: "disconnected"
+    });
 });
 
 test("Reject invalid minimum price", async () => {

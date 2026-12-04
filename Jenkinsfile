@@ -100,7 +100,7 @@ pipeline {
                         node:22-alpine \
                         sh -c '
                             mkdir -p /tmp/frontend &&
-                            cp -R /source/. /tmp/frontend/ &&
+                            tar -C /source --exclude=node_modules --exclude=dist --exclude=.git -cf - . | tar -C /tmp/frontend -xf - &&
                             cd /tmp/frontend &&
                             npm ci &&
                             npm test
@@ -125,6 +125,17 @@ pipeline {
                     docker build \
                         -t ceylon-estates-backend:ci \
                         ./backend
+                '''
+            }
+        }
+
+        stage('Tag Commit Images') {
+            steps {
+                sh '''
+                    COMMIT_TAG="$(git rev-parse --short=12 HEAD)"
+                    docker tag ceylon-estates-frontend:ci "ceylon-estates-frontend:${COMMIT_TAG}"
+                    docker tag ceylon-estates-backend:ci "ceylon-estates-backend:${COMMIT_TAG}"
+                    printf 'Built immutable local image tags for commit %s\n' "$COMMIT_TAG"
                 '''
             }
         }
