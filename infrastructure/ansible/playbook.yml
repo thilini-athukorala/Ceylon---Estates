@@ -1,0 +1,132 @@
+---
+- name: Configure and deploy Ceylon Estates
+  hosts: ceylon_estates
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Install Docker, Compose, and deb822 support
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - gnupg
+          - openssl
+          - docker.io
+          - docker-compose-v2
+          - python3-debian
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Ensure Docker is enabled and running
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Add Microsoft Azure CLI repository with its signing key
+      ansible.builtin.deb822_repository:
+        name: azure-cli
+        types: [deb]
+        uris: https://packages.microsoft.com/repos/azure-cli/
+        suites: noble
+        components: [main]
+        architectures: [amd64]
+        signed_by: https://packages.microsoft.com/keys/microsoft.asc
+        state: present
+
+    - name: Install Azure CLI for managed identity ACR login
+      ansible.builtin.apt:
+        name: azure-cli
+        state: present
+        update_cache: true
+
+    - name: Create application directory
+      ansible.builtin.file:
+        path: /opt/ceylon-estates
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create MongoDB password once on the VM
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - "umask 077 && printf 'MONGO_ROOT_PASSWORD=%s\\n' \"$(openssl rand -hex 32)\" > /opt/ceylon-estates/.env"
+        creates: /opt/ceylon-estates/.env
+      no_log: true
+
+    - name: Secure MongoDB environment file
+      ansible.builtin.file:
+        path: /opt/ceylon-estates/.env
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Read generated MongoDB password for authenticated health checks
+      ansible.builtin.slurp:
+        src: /opt/ceylon-estates/.env
+      register: mongo_env_file
+      no_log: true
+
+    - name: Set MongoDB password fact
+      ansible.builtin.set_fact:
+        mongo_root_password: "{{ (mongo_env_file.content | b64decode | regex_search('(?<=MONGO_ROOT_PASSWORD=)[^\\n]+')) }}"
+      no_log: true
+
+    - name: Install production Compose file
+      ansible.builtin.template:
+        src: templates/compose.yaml.j2
+        dest: /opt/ceylon-estates/compose.yaml
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Sign in to Azure with the VM's user-assigned identity
+      ansible.builtin.command:
+        argv:
+          - az
+          - login
+          - --identity
+          - --client-id
+          - "{{ acr_identity_client_id }}"
+      changed_when: false
+
+    - name: Authenticate Docker to the existing ACR
+      ansible.builtin.command:
+        argv:
+          - az
+          - acr
+          - login
+          - --name
+          - "{{ acr_name }}"
+      changed_when: false
+
+    - name: Pull application images from ACR
+      ansible.builtin.command:
+        argv: [docker, compose, pull]
+      args:
+        chdir: /opt/ceylon-estates
+      changed_when: true
+
+    - name: Start or update the application stack
+      ansible.builtin.command:
+        argv: [docker, compose, up, -d, --remove-orphans]
+      args:
+        chdir: /opt/ceylon-estates
+      changed_when: true
+
+    - name: Confirm the frontend responds on HTTP
+      ansible.builtin.uri:
+        url: http://127.0.0.1/
+        status_code: 200
+        return_content: false
+
+    - name: Confirm backend and MongoDB are healthy
+      ansible.builtin.uri:
+        url: http://127.0.0.1/api/health
+        status_code: 200
+        return_content: true

@@ -3,16 +3,21 @@ node_modules/
 
 /agent.jar
 
+<<<<<<< Updated upstream
 # Environment files - keep credentials out of Git
 /backend/.env
 /.env
 
 # Terraform files
+=======
+# Terraform local state and inputs
+>>>>>>> Stashed changes
 **/.terraform/*
 *.tfstate
 *.tfstate.*
 *.tfplan
 *.tfvars
+<<<<<<< Updated upstream
 *.tfvars.json
 crash.log
 
@@ -25,3 +30,13 @@ id_ed25519
 **/terraform.tfstate
 **/terraform.tfstate.*
 **/.terraform/
+=======
+!*.tfvars.example
+crash.log
+crash.*.log
+
+# Private key material must stay outside the repository
+*.pem
+id_rsa
+id_ed25519
+>>>>>>> Stashed changes

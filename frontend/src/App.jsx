@@ -165,7 +165,7 @@ function Navbar({ user, logout, cmpCount }) {
    <header className="premium-navbar">
       <Link to="/" className="premium-logo">
         <Building2 size={28} />
-        <span>CEYLON <strong>ESTATES</strong></span>
+        <span>CEYLON <strong>ESTATE</strong></span>
       </Link>
 
       <button

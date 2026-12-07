@@ -1,0 +1,9 @@
+ansible_host: "{{ lookup('ansible.builtin.env', 'CEYLON_VM_PUBLIC_IP') | mandatory('Set CEYLON_VM_PUBLIC_IP from terraform output vm_public_ip') }}"
+ansible_user: azureuser
+ansible_ssh_private_key_file: "{{ lookup('ansible.builtin.env', 'CEYLON_SSH_PRIVATE_KEY') | mandatory('Set CEYLON_SSH_PRIVATE_KEY to the private key path') }}"
+ansible_ssh_common_args: "-o IdentitiesOnly=yes"
+
+acr_name: ceylonestatesacr1203
+acr_login_server: ceylonestatesacr1203.azurecr.io
+acr_identity_client_id: c7c516b0-bf69-4177-b391-b7521eaacf39
+image_tag: "{{ lookup('ansible.builtin.env', 'CEYLON_IMAGE_TAG') | default('bootstrap', true) }}"
