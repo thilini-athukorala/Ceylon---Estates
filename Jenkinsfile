@@ -14,6 +14,8 @@ pipeline {
 
         BACKEND_IMAGE = 'chethiyakaushal/ceylon-estates-backend'
         FRONTEND_IMAGE = 'chethiyakaushal/ceylon-estates-frontend'
+
+        DEPLOY_HOST = '23.98.34.193'
     }
 
     stages {
@@ -124,7 +126,7 @@ pipeline {
                     sh '''
                         set -e
 
-                        DEPLOY_HOST="23.98.34.193"
+                        echo "Deploying commit: $COMMIT_TAG"
 
                         ssh -i "$SSH_KEY" \
                             -o StrictHostKeyChecking=accept-new \
@@ -138,23 +140,33 @@ pipeline {
                         ssh -i "$SSH_KEY" \
                             -o StrictHostKeyChecking=accept-new \
                             "$SSH_USER@$DEPLOY_HOST" \
-                            "cd ~/Ceylon---Estates/infra && \
-                            for i in \$(seq 1 18); do \
-                                if IMAGE_TAG='$COMMIT_TAG' docker compose -f compose.prod.yaml ps backend | grep -q healthy; then \
-                                    echo 'Backend is healthy'; \
-                                    exit 0; \
-                                fi; \
-                                sleep 5; \
-                            done; \
-                            echo 'Backend health check failed'; \
-                            exit 1"
+                            'bash -s' <<'REMOTE'
+                        cd ~/Ceylon---Estates/infra
+
+                        i=1
+
+                        while [ "$i" -le 18 ]; do
+                            if docker compose -f compose.prod.yaml ps backend | grep -q healthy; then
+                                echo "Backend is healthy"
+                                exit 0
+                            fi
+
+                            echo "Waiting for backend... attempt $i/18"
+                            sleep 5
+                            i=$((i + 1))
+                        done
+
+                        echo "Backend health check failed"
+                        docker compose -f compose.prod.yaml ps
+                        exit 1
+REMOTE
 
                         echo "Checking frontend availability..."
 
                         ssh -i "$SSH_KEY" \
                             -o StrictHostKeyChecking=accept-new \
                             "$SSH_USER@$DEPLOY_HOST" \
-                            "curl -fsS http://localhost/ >/dev/null"
+                            'curl -fsS http://localhost/ >/dev/null'
 
                         echo "SUCCESS: Ceylon Estates deployed to Azure VM!"
                     '''
