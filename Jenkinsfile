@@ -1,145 +1,129 @@
+pipeline {
+    agent {
+        label 'rootless-docker'
+    }
 
-stage('Push Images to Docker Hub') {
-    steps {
-        withCredentials([
-            usernamePassword(
-                credentialsId: 'dockerhub-creds',
-                usernameVariable: 'DOCKERHUB_USERNAME',
-                passwordVariable: 'DOCKERHUB_TOKEN'
-            )
-        ]) {
-            sh '''
-                set +x
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        timeout(time: 30, unit: 'MINUTES')
+    }
 
-                echo "$DOCKERHUB_TOKEN" | docker login \
-                    -u "$DOCKERHUB_USERNAME" \
-                    --password-stdin
+    environment {
+        DOCKER_HOST = 'unix:///run/user/1001/docker.sock'
 
-                docker tag "$IMAGE_FRONTEND:$COMMIT_TAG" \
-                    "$DOCKERHUB_USERNAME/$IMAGE_FRONTEND:$COMMIT_TAG"
+        BACKEND_IMAGE = 'chethiyakaushal/ceylon-estates-backend'
+        FRONTEND_IMAGE = 'chethiyakaushal/ceylon-estates-frontend'
+    }
 
-                docker tag "$IMAGE_BACKEND:$COMMIT_TAG" \
-                    "$DOCKERHUB_USERNAME/$IMAGE_BACKEND:$COMMIT_TAG"
+    stages {
 
-                docker push \
-                    "$DOCKERHUB_USERNAME/$IMAGE_FRONTEND:$COMMIT_TAG"
+        stage('Checkout') {
+            steps {
+                checkout scm
 
-                docker push \
-                    "$DOCKERHUB_USERNAME/$IMAGE_BACKEND:$COMMIT_TAG"
+                script {
+                    env.COMMIT_TAG = sh(
+                        script: 'git rev-parse --short=7 HEAD',
+                        returnStdout: true
+                    ).trim()
+                }
 
-                docker logout
-            '''
+                echo "Building commit: ${env.COMMIT_TAG}"
+            }
+        }
+
+        stage('Verify Docker') {
+            steps {
+                sh '''
+                    docker version
+                    docker info
+                '''
+            }
+        }
+
+        stage('Backend Tests') {
+            steps {
+                sh '''
+                    docker run --rm \
+                        -v "$WORKSPACE/backend:/app" \
+                        -w /app \
+                        node:22-alpine \
+                        sh -lc 'npm ci && node --test tests/*.test.js'
+                '''
+            }
+        }
+
+        stage('Frontend Tests and Build') {
+            steps {
+                sh '''
+                    docker run --rm \
+                        -v "$WORKSPACE/frontend:/app" \
+                        -w /app \
+                        node:22-alpine \
+                        sh -lc 'npm ci && npm test && npm run build'
+                '''
+            }
+        }
+
+        stage('Build Docker Images') {
+            steps {
+                sh '''
+                    docker build --pull \
+                        -t "$BACKEND_IMAGE:$COMMIT_TAG" \
+                        -t "$BACKEND_IMAGE:latest" \
+                        ./backend
+
+                    docker build --pull \
+                        -t "$FRONTEND_IMAGE:$COMMIT_TAG" \
+                        -t "$FRONTEND_IMAGE:latest" \
+                        ./frontend
+
+                    docker images
+                '''
+            }
+        }
+
+        stage('Push Images to Docker Hub') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-creds',
+                        usernameVariable: 'DOCKERHUB_USERNAME',
+                        passwordVariable: 'DOCKERHUB_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        set +x
+
+                        echo "$DOCKERHUB_TOKEN" | docker login \
+                            --username "$DOCKERHUB_USERNAME" \
+                            --password-stdin
+
+                        trap 'docker logout >/dev/null 2>&1 || true' EXIT
+
+                        docker push "$BACKEND_IMAGE:$COMMIT_TAG"
+                        docker push "$BACKEND_IMAGE:latest"
+
+                        docker push "$FRONTEND_IMAGE:$COMMIT_TAG"
+                        docker push "$FRONTEND_IMAGE:latest"
+                    '''
+                }
+            }
         }
     }
-}
 
-// =========================
-// TERRAFORM
-// =========================
-
-stage('Terraform Initialize') {
-    steps {
-        withCredentials([
-            string(credentialsId: 'azure-client-id', variable: 'ARM_CLIENT_ID'),
-            string(credentialsId: 'azure-client-secret', variable: 'ARM_CLIENT_SECRET'),
-            string(credentialsId: 'azure-tenant-id', variable: 'ARM_TENANT_ID'),
-            string(credentialsId: 'azure-subscription-id', variable: 'ARM_SUBSCRIPTION_ID')
-        ]) {
-            sh '''
-                terraform -chdir="$TERRAFORM_DIR" init -input=false
-                terraform -chdir="$TERRAFORM_DIR" validate
-            '''
+    post {
+        success {
+            echo 'SUCCESS: Both Ceylon Estates images were pushed to Docker Hub!'
         }
-    }
-}
 
-stage('Terraform Provision Azure') {
-    steps {
-        withCredentials([
-            string(credentialsId: 'azure-client-id', variable: 'ARM_CLIENT_ID'),
-            string(credentialsId: 'azure-client-secret', variable: 'ARM_CLIENT_SECRET'),
-            string(credentialsId: 'azure-tenant-id', variable: 'ARM_TENANT_ID'),
-            string(credentialsId: 'azure-subscription-id', variable: 'ARM_SUBSCRIPTION_ID'),
-            string(credentialsId: 'azure-vm-public-key', variable: 'TF_VAR_admin_ssh_public_key'),
-            string(credentialsId: 'azure-admin-cidr', variable: 'TF_VAR_admin_cidr')
-        ]) {
-            sh '''
-                terraform -chdir="$TERRAFORM_DIR" apply \
-                    -auto-approve \
-                    -input=false
-
-                VM_IP=$(terraform -chdir="$TERRAFORM_DIR" output -raw public_ip)
-
-                mkdir -p "$ANSIBLE_DIR"
-
-                printf '[azure_vm]\\nceylon-estates ansible_host=%s ansible_user=ceylonadmin\\n' \
-                    "$VM_IP" > "$ANSIBLE_DIR/inventory.ini"
-
-                echo "Azure VM created: $VM_IP"
-            '''
+        failure {
+            echo 'FAILED: Check the Jenkins stage logs for the error.'
         }
-    }
-}
 
-// =========================
-// ANSIBLE DEPLOYMENT
-// =========================
-
-stage('Deploy Using Ansible') {
-    steps {
-        withCredentials([
-            usernamePassword(
-                credentialsId: 'dockerhub-creds',
-                usernameVariable: 'DOCKERHUB_USERNAME',
-                passwordVariable: 'DOCKERHUB_TOKEN'
-            ),
-            sshUserPrivateKey(
-                credentialsId: 'azure-vm-ssh',
-                keyFileVariable: 'SSH_KEY'
-            )
-        ]) {
-            sh '''
-                set +x
-
-                ansible-playbook \
-                    -i "$ANSIBLE_DIR/inventory.ini" \
-                    "$ANSIBLE_DIR/playbook.yml" \
-                    --private-key "$SSH_KEY" \
-                    -u ceylonadmin
-            '''
+        always {
+            echo 'Ceylon Estates CI pipeline finished.'
         }
-    }
-}
-
-// =========================
-// DEPLOYMENT VERIFICATION
-// =========================
-
-stage('Verify Azure Deployment') {
-    steps {
-        sh '''
-            VM_IP=$(terraform -chdir="$TERRAFORM_DIR" output -raw public_ip)
-
-            echo "Application URL:"
-            echo "http://$VM_IP"
-
-            curl --fail --retry 10 --retry-delay 5 \
-                --retry-connrefused \
-                "http://$VM_IP/"
-        '''
-    }
-}
-
-post {
-    success {
-        echo 'Ceylon Estates CI/CD deployment completed successfully!'
-    }
-
-    failure {
-        echo 'Ceylon Estates CI/CD pipeline failed!'
-    }
-
-    always {
-        echo 'Pipeline execution finished.'
     }
 }
