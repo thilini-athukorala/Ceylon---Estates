@@ -111,11 +111,61 @@ pipeline {
                 }
             }
         }
+
+        stage('Deploy to Azure VM') {
+            steps {
+                withCredentials([
+                    sshUserPrivateKey(
+                        credentialsId: 'azure-vm-ssh',
+                        keyFileVariable: 'SSH_KEY',
+                        usernameVariable: 'SSH_USER'
+                    )
+                ]) {
+                    sh '''
+                        set -e
+
+                        DEPLOY_HOST="23.98.34.193"
+
+                        ssh -i "$SSH_KEY" \
+                            -o StrictHostKeyChecking=accept-new \
+                            "$SSH_USER@$DEPLOY_HOST" \
+                            "cd ~/Ceylon---Estates/infra && \
+                            IMAGE_TAG='$COMMIT_TAG' docker compose -f compose.prod.yaml pull && \
+                            IMAGE_TAG='$COMMIT_TAG' docker compose -f compose.prod.yaml up -d"
+
+                        echo "Waiting for backend health check..."
+
+                        ssh -i "$SSH_KEY" \
+                            -o StrictHostKeyChecking=accept-new \
+                            "$SSH_USER@$DEPLOY_HOST" \
+                            "cd ~/Ceylon---Estates/infra && \
+                            for i in \$(seq 1 18); do \
+                                if IMAGE_TAG='$COMMIT_TAG' docker compose -f compose.prod.yaml ps backend | grep -q healthy; then \
+                                    echo 'Backend is healthy'; \
+                                    exit 0; \
+                                fi; \
+                                sleep 5; \
+                            done; \
+                            echo 'Backend health check failed'; \
+                            exit 1"
+
+                        echo "Checking frontend availability..."
+
+                        ssh -i "$SSH_KEY" \
+                            -o StrictHostKeyChecking=accept-new \
+                            "$SSH_USER@$DEPLOY_HOST" \
+                            "curl -fsS http://localhost/ >/dev/null"
+
+                        echo "SUCCESS: Ceylon Estates deployed to Azure VM!"
+                    '''
+                }
+            }
+        }
     }
 
     post {
         success {
-            echo 'SUCCESS: Both Ceylon Estates images were pushed to Docker Hub!'
+            echo 'SUCCESS: CI/CD pipeline completed. Application deployed to Azure VM!'
         }
 
         failure {
@@ -123,7 +173,7 @@ pipeline {
         }
 
         always {
-            echo 'Ceylon Estates CI pipeline finished.'
+            echo 'Ceylon Estates CI/CD pipeline finished.'
         }
     }
 }
