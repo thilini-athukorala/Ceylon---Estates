@@ -2,3 +2,26 @@ node_modules/
 .envagent.jar
 
 /agent.jar
+
+# Environment files - keep credentials out of Git
+/backend/.env
+/.env
+
+# Terraform files
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+crash.log
+
+# SSH private keys
+*.pem
+id_rsa
+id_ed25519
+
+# Terraform state and local data
+**/terraform.tfstate
+**/terraform.tfstate.*
+**/.terraform/
